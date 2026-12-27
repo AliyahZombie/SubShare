@@ -1,0 +1,80 @@
+version: '3'
+
+tasks:
+  default:
+    desc: List client tasks
+    cmds:
+      - wails3 task -list
+
+  cli:
+    desc: Build the standalone CLI (also available with plain go build)
+    cmds:
+      - go build -trimpath -ldflags="-s -w" -o "dist/cli/subshare{{exeExt}}" ./cmd/subshare
+
+  bindings:
+    desc: Regenerate the typed Wails API from Go
+    cmds:
+      - task: frontend:install
+      - wails3 generate bindings -ts -i -d desktop/frontend/bindings ./cmd/subshare-desktop
+      - bun run --cwd desktop/frontend prettier --write bindings
+
+  frontend:install:
+    run: once
+    desc: Install pinned frontend dependencies
+    dir: desktop/frontend
+    cmds:
+      - bun install --frozen-lockfile
+
+  frontend:
+    desc: Generate bindings, install dependencies and build the webview assets
+    cmds:
+      - task: bindings
+      - bun run --cwd desktop/frontend build
+
+  desktop:
+    desc: Build the Wails desktop application on the current platform
+    cmds:
+      - task: frontend
+      - bun desktop/build/build.mjs
+
+  package:
+    desc: Build the desktop application and package a native archive
+    cmds:
+      - task: frontend
+      - bun desktop/build/build.mjs --package
+
+  check:
+    desc: Check client boundaries, Go tests, frontend types, lint and unit tests
+    cmds:
+      - go test ./internal/core/... ./internal/cli/... ./internal/desktop ./internal/native ./internal/privatefs ./internal/localproxy ./cmd/subshare ./cmd/subshare-desktop ./desktop
+      - go vet ./internal/core/... ./internal/cli/... ./internal/desktop ./internal/native ./internal/privatefs ./internal/localproxy ./cmd/subshare ./cmd/subshare-desktop ./desktop
+      - task: bindings
+      - bun run --cwd desktop/frontend check
+      - bun run --cwd desktop/frontend lint
+      - bun run --cwd desktop/frontend test
+
+  e2e:
+    desc: Run the webview tests against a local, simulated desktop bridge
+    cmds:
+      - task: frontend:install
+      - bun run --cwd desktop/frontend test:e2e
+
+  dev:
+    desc: Run Wails and the Vite development server with reload
+    cmds:
+      - task: frontend:install
+      - wails3 dev -config desktop/build/config.yml -port 9245
+
+  dev:build:
+    cmds:
+      - task: bindings
+      - go build -o "dist/dev/SubShare{{exeExt}}" ./cmd/subshare-desktop
+
+  dev:vite:
+    dir: desktop/frontend
+    cmds:
+      - bun run dev
+
+  dev:run:
+    cmds:
+      - ./dist/dev/SubShare{{exeExt}} --state-dir .runtime/desktop-dev

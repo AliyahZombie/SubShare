@@ -1,0 +1,57 @@
+version: '3.8'
+services:
+  postgres:
+    image: postgres:17-bookworm
+    container_name: subshare-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: subshare
+      POSTGRES_DB: subshare
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./secrets/postgres_password:/run/secrets/postgres_password:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U subshare -d subshare']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: &logging
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+  app:
+    image: subshare:latest
+    container_name: subshare-app
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    env_file: ./secrets/app.env
+    environment:
+      SUBSHARE_DB_DRIVER: postgres
+      SUBSHARE_LISTEN: 0.0.0.0:8080
+      SUBSHARE_ORIGIN: https://gateway.example
+      SUBSHARE_SECURE_COOKIES: 'true'
+      SUBSHARE_REGISTRATION: 'false'
+      SUBSHARE_CURRENCY: CNY
+      SUBSHARE_CREDENTIAL_KEY_FILE: /run/secrets/credential-keyring.json
+      SUBSHARE_AGY: /usr/local/bin/agy
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
+      SUBSHARE_OAUTH_STATE_DIR: /home/subshare/state/oauth
+      SUBSHARE_BROKER_STATE_DIR: /home/subshare/state/broker
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - ./secrets/credential-keyring.json:/run/secrets/credential-keyring.json:ro
+      - app_state:/home/subshare/state
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/readyz]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+volumes:
+  postgres_data:
+  app_state:

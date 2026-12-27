@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN client_only INTEGER NOT NULL DEFAULT 0 CHECK(client_only IN(0,1));

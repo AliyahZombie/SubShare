@@ -1,0 +1,932 @@
+openapi: 3.1.0
+info:
+  title: SubShare authentication, wallet and AGY gateway API
+  version: 0.1.0
+  description: |
+    Authentication, manual wallets, encrypted AGY credentials, request-level pool and
+    controlled gateway with recoverable wallet billing, official price snapshots and
+    explicit model mapping, isolated AGY CLI, native renewal broker, append-only quota
+    survey, conditional usage valuation and embedded React administration console. The console
+    brokers OAuth only through the official native CLI in an isolated PTY.
+    See docs/GATEWAY.md and docs/API.md for route and operating policies.
+    All monetary nanos and wallet versions are decimal strings, never JSON floats.
+    1 base-currency unit = 1000000000 nanos. Default base CNY, optional USD;
+    initial USD-to-base FX 1.0 is fixed configuration, not a market rate.
+    Cookie mutations require exact configured Origin and X-CSRF-Token matching
+    both ss_csrf cookie and session. Cookies are SameSite=Strict, Secure by default;
+    ss_access/ss_refresh are HttpOnly. Bearer requests must have no Origin and
+    no managed ss_* cookies. Do not mix transports or send tokens in query strings.
+    Bearer authenticates only revocable SHA-256 API Keys with client_only scope.
+    Keys have no TTL or session anchor. Root keys cannot use management APIs.
+servers:
+  - url: /
+security:
+  - BearerAuth: []
+  - CookieAuth: []
+paths:
+  /healthz:
+    get:
+      operationId: health
+      security: []
+      responses:
+        '200': {description: Process alive, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+  /readyz:
+    get:
+      operationId: ready
+      security: []
+      responses:
+        '200': {description: Database schema/config/default group ready, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/auth/register:
+    post:
+      operationId: register
+      security: []
+      description: Registration must be enabled. Username is trimmed/lowercased ASCII. Role and balance fields are rejected. No auto-login.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Register'}}
+      responses:
+        '201': {description: Zero-wallet ordinary user created, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/users:
+    post:
+      operationId: createUser
+      description: Root-only account creation, independent of SUBSHARE_REGISTRATION. Same validation as registration; always creates an active ordinary user with a zero wallet. Role, balance and email fields are rejected. Audited with the administrator as actor. API Keys are forbidden.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Register'}}
+      responses:
+        '201': {description: Ordinary user created, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/auth/login:
+    post:
+      operationId: login
+      security: []
+      description: |
+        Only mode=cookie is accepted; configured Origin is required.
+        Password bearer login is disabled. Limits are 10/username and 60/socket
+        IP per five minutes, including successful attempts. X-Forwarded-For is ignored.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Login'}}
+      responses:
+        '200':
+          description: Sets ss_access, ss_refresh and readable ss_csrf cookies; no bearer credentials are returned.
+          headers:
+            Set-Cookie: {schema: {type: string}, description: "Cookie mode only; Secure by default, SameSite Strict, access/refresh HttpOnly."}
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/LoginResponse'}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/auth/refresh:
+    post:
+      operationId: refresh
+      security:
+        - CookieRefresh: []
+          CSRF: []
+        - {}
+      description: |
+        Cookie mode uses ss_refresh cookie, ss_csrf cookie, Origin and CSRF header;
+        refresh_token JSON must be absent/empty. Bearer refresh is disabled.
+        Atomic rotation
+        revokes old access. Reuse revokes the whole family. Access 15m, refresh 7d.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Refresh'}}
+      responses:
+        '200': {description: Rotated tokens/cookies, content: {application/json: {schema: {$ref: '#/components/schemas/LoginResponse'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/auth/logout:
+    post:
+      operationId: logout
+      security:
+        - CookieAuth: []
+          CSRF: []
+      responses:
+        '200': {description: Current family revoked, content: {application/json: {schema: {$ref: '#/components/schemas/Revoked'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/me:
+    get:
+      operationId: me
+      responses:
+        '200': {description: Current user with current role/status, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/me/wallet:
+    get:
+      operationId: myWallet
+      responses:
+        '200': {$ref: '#/components/responses/Wallet'}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/me/ledger:
+    get:
+      operationId: myLedger
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/BeforeVersion'}
+      responses:
+        '200': {$ref: '#/components/responses/Ledger'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/wallet:
+    parameters:
+      - {$ref: '#/components/parameters/UserID'}
+    get:
+      operationId: userWallet
+      description: Root or the target user only.
+      responses:
+        '200': {$ref: '#/components/responses/Wallet'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/ledger:
+    parameters:
+      - {$ref: '#/components/parameters/UserID'}
+    get:
+      operationId: userLedger
+      description: Root or the target user only; descending version order.
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/BeforeVersion'}
+      responses:
+        '200': {$ref: '#/components/responses/Ledger'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/adjustments:
+    parameters:
+      - {$ref: '#/components/parameters/UserID'}
+    post:
+      operationId: adjustWallet
+      description: |
+        Active root only. Nonzero signed decimal delta in base currency, at most
+        9 fractional places. DB transaction appends immutable entry and audit.
+        Key is installation-global and binds actor, target, amount, currency and
+        trimmed reason. Same effective request replays original entry; conflict
+        returns 409. Manual debits can make balance negative. No billing is simulated.
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRF: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Adjustment'}}
+      responses:
+        '201': {$ref: '#/components/responses/Adjustment'}
+        '200': {$ref: '#/components/responses/Adjustment'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/users/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/UserID'}
+    put:
+      operationId: setUser
+      description: Active root only. Both fields required. Cannot disable/demote last active root. Disable or role change revokes all target sessions.
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRF: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/SetUser'}}
+      responses:
+        '200': {description: Updated user, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/revoke-sessions:
+    parameters:
+      - {$ref: '#/components/parameters/UserID'}
+    post:
+      operationId: revokeUserSessions
+      description: Active root only. Revokes every access/refresh family for target user.
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+          CSRF: []
+      responses:
+        '200': {description: Sessions revoked, content: {application/json: {schema: {$ref: '#/components/schemas/Revoked'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/history:
+    get:
+      operationId: quotaHistory
+      description: Root only. Append only safe normalized native quota observations with failure and unknown structure counts; no credential secrets or raw unknown values. Paginated by sequence.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: before, in: query, schema: {type: integer, format: int64}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+      responses:
+        '200': {description: Quota observation history}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/sample:
+    post:
+      operationId: quotaSample
+      description: Root only. Trigger one read through the credential native broker, refresh lock, account egress and sampler lease. Idempotency key is required; it does not run inference.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, required: [idempotency_key], properties: {idempotency_key: {type: string, minLength: 8, maxLength: 128}}}}
+      responses:
+        '200': {description: One safe native observation}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/estimates:
+    get:
+      operationId: quotaEstimates
+      description: Root only. Immutable samples and exact rational USD_base mean/variance; absent values are null with N=0. FX is display only.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: group, in: query, schema: {type: string}}
+        - {name: limit_id, in: query, schema: {type: string}}
+        - {name: window, in: query, schema: {type: string}}
+        - {name: mix, in: query, schema: {type: string}}
+        - {name: price, in: query, schema: {type: string}}
+        - {name: from_ms, in: query, schema: {type: integer, format: int64}}
+        - {name: to_ms, in: query, schema: {type: integer, format: int64}}
+        - {name: before, in: query, schema: {type: integer, format: int64}}
+        - {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+      responses:
+        '200': {description: Filtered estimation samples and conditional average}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/groups:
+    get:
+      operationId: quotaModelGroups
+      description: Root only. Effective bindings, pending candidates, unbound whitelist models, latest successful observation, exact available groups and current estimator status.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Quota group management view, content: {application/json: {schema: {type: object}}}}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: bindQuotaModelGroup
+      description: Root only. Append a manual confirmed active binding to an exactly observed quota group. Manual history overrides auto records, including deletion tombstones.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, required: [native, quota_group], properties: {native: {type: string}, quota_group: {type: string}, evidence: {type: string, maxLength: 1000}}}}
+      responses:
+        '201': {description: Binding stored}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/quota/groups:
+    get:
+      operationId: listQuotaGroups
+      description: >-
+        Root only. List latest manual and auto decisions, including pending candidates and manual tombstones. An optional credential_id limits results.
+      parameters:
+        - {name: credential_id, in: query, schema: {type: string, maxLength: 128}}
+      responses:
+        '200': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: array, items: {type: object}}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/groups/unbound:
+    get:
+      operationId: unboundQuotaModels
+      description: >-
+        Root only. Return the management view with unbound whitelist models, latest successful observation, available exact group names, effective bindings, pending candidates and estimator status.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 128}}
+      responses:
+        '200': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/groups/{native}:
+    put:
+      operationId: updateQuotaModelGroup
+      description: >-
+        Root only. Append a manual confirmed active binding. Target quota_group must appear in a successful observation. Encode slashes in native path names, or use POST with native in JSON.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 128}}
+        - {name: native, in: path, required: true, schema: {type: string, maxLength: 256}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quota_group]
+              additionalProperties: false
+              properties:
+                native: {type: string, maxLength: 256}
+                quota_group: {type: string, maxLength: 256}
+                force: {type: boolean, default: false}
+      responses:
+        '201': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteQuotaModelGroup
+      description: >-
+        Root only. Append a manual confirmed inactive tombstone. Auto sync cannot restore it; a later manual binding or explicit proven force sync can. No JSON body is required.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 128}}
+        - {name: native, in: path, required: true, schema: {type: string, maxLength: 256}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                native: {type: string, maxLength: 256}
+                quota_group: {type: string, maxLength: 256}
+                force: {type: boolean, default: false}
+      responses:
+        '200': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/groups/sync:
+    post:
+      operationId: syncQuotaModelGroups
+      description: >-
+        Root only. Use the latest successful current-version observation. Explicit upstream attribution or an AGY single group with matching family confirms a binding; ambiguous groups and family mismatches remain inactive pending candidates. Protect manual history. Optional force=true permits a proven manual rebind after deletion. Return per-model bound, pending and skipped results.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 128}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                native: {type: string, maxLength: 256}
+                quota_group: {type: string, maxLength: 256}
+                force: {type: boolean, default: false}
+      responses:
+        '200': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota/reprobe:
+    post:
+      operationId: reprobeQuotaModelGroups
+      description: >-
+        Root only. Immediately sample quota and automatically sync groups. Return sampling_status, observation and bound/pending/skipped summary; failed probes return a failed sampling status without binding models.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 128}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                native: {type: string, maxLength: 256}
+                quota_group: {type: string, maxLength: 256}
+                force: {type: boolean, default: false}
+      responses:
+        '200': {description: Binding view or sampling and per-model bound/pending/skipped summary, content: {application/json: {schema: {type: object}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/pool/status:
+    get:
+      operationId: anonymousPoolStatus
+      description: Authenticated user view of aggregate eligible credential count; contains no account identity or subscription quota. Wallet remains per user.
+      responses:
+        '200': {description: Anonymous pool status}
+  /api/admin/attempts:
+    get:
+      operationId: adminRequestLogs
+      description: Root only. At most 500 safe request metadata rows; never returns prompts, credential secrets, raw native payloads or destination query values.
+      responses:
+        '200': {description: Bounded safe attempt history}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/admin/audit:
+    get:
+      operationId: adminAuditHistory
+      description: Root only. Bounded append-only actor/action/target event history; credential secrets, request payloads and native unknown values are never present.
+      parameters:
+        - {name: before, in: query, description: Opaque created_at:id cursor, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+      responses:
+        '200': {description: Safe audit event page}
+        '403': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}/quota:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      summary: Read typed native CLI quota through the credential broker (root only)
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      responses:
+        '200':
+          description: Native version, observation time in Unix milliseconds and safe quota groups; no identity or token fields
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+
+  /api/credentials:
+    get:
+      operationId: listCredentials
+      description: Root only. Alias/config summaries; no tokens, profile, proxy URL or ciphertext.
+      responses:
+        '200': {description: Safe summaries, content: {application/json: {schema: {type: object, properties: {credentials: {type: array, items: {$ref: '#/components/schemas/Credential'}}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createCredential
+      description: Root only. Group omitted means default; virtual subject generated. Explicit egress required. Secrets are write-only.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CredentialWrite'}}
+      responses:
+        '201': {description: Safe summary, content: {application/json: {schema: {$ref: '#/components/schemas/Credential'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/credentials/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    put:
+      operationId: replaceCredential
+      description: Root only. Full replacement with expected version; stable virtual subject. Re-encrypts with active key and invalidates in-flight credential versions.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CredentialWrite'}}
+      responses:
+        '200': {description: Updated summary, content: {application/json: {schema: {$ref: '#/components/schemas/Credential'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteCredential
+      description: Root only. Versioned tombstone, erases secret and invalidates in-flight credential versions; keeps audit history.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, additionalProperties: false, required: [version], properties: {version: {type: integer, minimum: 1}}}}
+      responses:
+        '200': {description: Revoked}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/gateway/forward:
+    parameters:
+      - {name: X-Subshare-Target, in: header, required: true, description: Exact HTTPS host/path/method/query allowlist in docs/GATEWAY.md. No arbitrary URL or tunnel. tokeninfo requires one access_token query parameter; its value is ignored., schema: {type: string, format: uri}}
+    get:
+      operationId: forwardRead
+      security: [{BearerAuth: []}]
+      description: Controlled AGY read; server auth injection, identity projection, no redirects/retries. Errors are fixed redacted codes.
+      responses:
+        '200': {description: Projected native JSON response}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: forwardWrite
+      security: [{BearerAuth: []}]
+      description: Exact AGY business routes only. Inference/countTokens require a resolvable model price before dispatch; unpriced models return 422 model_unpriced. Inference also requires a positive effective maxOutputTokens and atomic wallet reservation; identity JSON projected; telemetry returns actual upstream result. Each managed request atomically occupies one credential slot with a 30-second attempt lease, renewed every 5 seconds. Native refresh and countTokens run outside write transactions; final admission revalidates Key, lease, credential version and funds. 1MiB compressed/expanded body, 32MiB response, 5m deadline. Partial stream failure aborts connection and records attempt.
+      requestBody:
+        content:
+          application/json: {schema: {type: object}}
+          application/octet-stream: {schema: {type: string, contentEncoding: base64}}
+      responses:
+        '200': {description: Native JSON/stream or projected identity result}
+        '202': {description: Native upstream accepted telemetry}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '402': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/attempts:
+    get:
+      operationId: listAttempts
+      description: Current user only, most recent 100 metadata records. No payloads/query/upstream error details. Observed final/partial and estimated no-cache source/completeness/basis are explicit.
+      responses:
+        '200': {description: Attempt metadata, content: {application/json: {schema: {type: object, properties: {attempts: {type: array, items: {$ref: '#/components/schemas/Attempt'}}}}}}}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/models:
+    get:
+      operationId: pricedModels
+      description: Supported explicit production mappings plus configured custom and model alias names whose effective prices resolve; fixture mappings excluded. Includes canonical price snapshot and gateway output cap.
+      responses:
+        '200': {description: Mapped models, content: {application/json: {schema: {type: object, properties: {models: {type: array, items: {type: object}}}}}}}
+  /api/pricing:
+    get:
+      operationId: priceFreshness
+      responses:
+        '200': {description: Official source, hash, fetched_at, age_seconds and stale flag, content: {application/json: {schema: {type: object}}}}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/pricing/sync:
+    post:
+      operationId: syncOfficialPricing
+      description: Root only. Bounded fixed official URL. Failure retains last-good.
+      responses:
+        '200': {description: Saved immutable catalog and fetch evidence}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/model-mappings:
+    post:
+      operationId: addExplicitMapping
+      description: Root only. Append-only increasing native mapping version with exact canonical ID and evidence. The agy-exact-effort-suffix-v1 rule validates the exact Google parent and catalog-declared effort, pins mapping_catalog_hash, and permits an empty response_models observation list. Manual/fixture mappings require exact response_models. See docs/BILLING.md. No fuzzy aliases.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, required: [native, version, canonical, evidence, response_models, max_output], properties: {native: {type: string}, version: {type: integer, minimum: 1}, canonical: {type: string}, evidence: {type: string}, fixture: {type: boolean}, response_models: {type: array, items: {type: string}}, max_output: {type: integer, minimum: 1}, cache_in_input: {type: boolean}, thoughts_in_output: {type: boolean}, rule: {type: string, enum: [agy-exact-effort-suffix-v1]}, effort: {type: string}, mapping_catalog_hash: {type: string}}}}
+      responses:
+        '201': {description: Immutable mapping version created}
+        '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/model-prices:
+    get:
+      operationId: modelPriceDetails
+      description: Authenticated original models.dev price, root custom override and effective price for one model. Returns matched_rule and mapped_to for aliases. Priority is custom price, exact alias, longest case-sensitive prefix alias, catalog price, then effort fallback.
+      parameters:
+        - {name: model, in: query, required: true, schema: {type: string, pattern: '^[A-Za-z0-9._@:/-]{1,256}$'}}
+      responses:
+        '200': {description: Original, custom and effective price details}
+        '400': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: saveCustomModelPrice
+      description: Root only. Save exact USD per million token prices and limits for a directory or custom model. input, output, cache_read and reasoning are required to admit billing; missing buckets are never free.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, required: [model_name, prices, context, output], properties: {model_name: {type: string}, prices: {type: object, additionalProperties: {type: string}}, context: {type: integer, minimum: 1}, output: {type: integer, minimum: 1}}}}
+      responses:
+        '200': {description: Price saved}
+        '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/model-prices/{model}:
+    delete:
+      operationId: deleteCustomModelPrice
+      description: Root only. Remove custom override and return to directory price, or leave an unknown model unpriced.
+      parameters:
+        - {name: model, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Override removed}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/model-name-mappings:
+    get:
+      operationId: listModelNameMappings
+      description: Authenticated source to target aliases.
+      responses:
+        '200': {description: Alias mappings}
+    put:
+      operationId: saveModelNameMapping
+      description: Root only. Source accepts one trailing star after a nonempty prefix. Target must be concrete. Self matches and cycles including effort fallback are rejected. Aliases grant no access.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, additionalProperties: false, required: [source_model, target_model], properties: {source_model: {type: string, maxLength: 256, pattern: '^[A-Za-z0-9._@:/-]+\*?$'}, target_model: {type: string, pattern: '^[A-Za-z0-9._@:/-]{1,256}$'}}}}
+      responses:
+        '200': {description: Alias saved}
+        '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/model-name-mappings/{source}:
+    delete:
+      operationId: deleteModelNameMapping
+      description: Root only. Delete source alias unless removal exposes a cycle.
+      parameters:
+        - {name: source, in: path, required: true, schema: {type: string, maxLength: 256, pattern: '^[A-Za-z0-9._@:/-]+\*?$'}}
+      responses:
+        '200': {description: Alias removed}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/attempts/{id}/bill:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: attemptBill
+      description: Owner or root only. Frozen price/model/group/FX/input snapshot, hold/phase, settlement revisions with charge/delta nanos as strings, source/completeness/basis, nullable raw usage, tier, dispatch uncertainty and estimator explanation. Source is observed, estimated, or none for proved not-sent; no real-usage claim for estimates.
+      responses:
+        '200': {description: Auditable bill, content: {application/json: {schema: {type: object, properties: {reservation: {type: object}, settlements: {type: array, items: {type: object}}, progress: {type: object}, output_estimator_version: {type: string}, estimation_note: {type: string}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/attempts/{id}/cancel:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: cancelAttempt
+      description: Owner or root only. Durable cancellation propagated to upstream; the same idempotent terminal function releases hold and charges final, last-known or no-cache estimated usage.
+      responses:
+        '202': {description: Cancel requested, content: {application/json: {schema: {type: object, properties: {cancel_requested: {type: boolean}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/me/api-keys:
+    get:
+      operationId: listOwnAPIKeys
+      security: [{CookieAuth: []}]
+      description: Cookie only. Own keys or root managing the target user; API Key callers are forbidden. Keys are client_only, have no TTL and create no sessions.
+      responses:
+        '200': {description: Safe metadata, content: {application/json: {schema: {type: object, properties: {keys: {type: array, items: {$ref: '#/components/schemas/APIKey'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createOwnAPIKeys
+      security: [{CookieAuth: [], CSRF: []}]
+      description: Cookie only. Own keys or root managing the target user; API Key callers are forbidden. Keys are client_only, have no TTL and create no sessions.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, additionalProperties: false, properties: {label: {type: string, maxLength: 100}}}}
+      responses:
+        '201': {description: Plaintext returned once, content: {application/json: {schema: {type: object, properties: {key: {$ref: '#/components/schemas/APIKey'}, api_key: {type: string, description: Save securely; never returned in lists}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/me/api-keys/{key}:
+    parameters:
+      - {name: key, in: path, required: true, schema: {type: string}}
+    delete:
+      operationId: revokeOwnAPIKey
+      security: [{CookieAuth: [], CSRF: []}]
+      description: Cookie only; revokes only the specified Key. Root may manage target users.
+      responses:
+        '200': {description: Revoked, content: {application/json: {schema: {$ref: '#/components/schemas/Revoked'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/api-keys:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: listUserAPIKeys
+      security: [{CookieAuth: []}]
+      description: Cookie only. Own keys or root managing the target user; API Key callers are forbidden. Keys are client_only, have no TTL and create no sessions.
+      responses:
+        '200': {description: Safe metadata, content: {application/json: {schema: {type: object, properties: {keys: {type: array, items: {$ref: '#/components/schemas/APIKey'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createUserAPIKeys
+      security: [{CookieAuth: [], CSRF: []}]
+      description: Cookie only. Own keys or root managing the target user; API Key callers are forbidden. Keys are client_only, have no TTL and create no sessions.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object, additionalProperties: false, properties: {label: {type: string, maxLength: 100}}}}
+      responses:
+        '201': {description: Plaintext returned once, content: {application/json: {schema: {type: object, properties: {key: {$ref: '#/components/schemas/APIKey'}, api_key: {type: string, description: Save securely; never returned in lists}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/users/{id}/api-keys/{key}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: key, in: path, required: true, schema: {type: string}}
+    delete:
+      operationId: revokeUserAPIKey
+      security: [{CookieAuth: [], CSRF: []}]
+      description: Cookie only; revokes only the specified Key. Root may manage target users.
+      responses:
+        '200': {description: Revoked, content: {application/json: {schema: {$ref: '#/components/schemas/Revoked'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    BearerAuth: {type: http, scheme: bearer, bearerFormat: opaque}
+    CookieAuth: {type: apiKey, in: cookie, name: ss_access}
+    CookieRefresh: {type: apiKey, in: cookie, name: ss_refresh}
+    CSRF: {type: apiKey, in: header, name: X-CSRF-Token}
+  parameters:
+    UserID: {name: id, in: path, required: true, schema: {type: string}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+    BeforeVersion: {name: before_version, in: query, description: Exclusive version cursor; omitted or zero starts from latest., schema: {type: string, pattern: '^[0-9]+$'}}
+  responses:
+    Error:
+      description: Structured error envelope with a stable machine code, unique actionable message, originating source component, and contextual metadata (route, attempt_id, upstream_status). Raw secrets, passwords, plaintext API keys, OAuth tokens, and upstream account emails are never returned. JSON requests require application/json, a 16 KiB body maximum and no unknown fields (400/415). Internal failures return 500.
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    RateLimit:
+      description: Login attempt limit reached
+      headers:
+        Retry-After: {schema: {type: integer}, description: 300 seconds}
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Wallet:
+      description: Posted, available and held wallet balances
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Wallet'}}
+    Ledger:
+      description: Descending immutable manual ledger; next cursor may lead to an empty page
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Ledger'}}
+    Adjustment:
+      description: Posted (201) or original idempotent replay (200)
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/AdjustmentResponse'}}
+  schemas:
+    APIKey:
+      type: object
+      required: [id, user_id, prefix, label, scope, created_at, revoked_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        prefix: {type: string}
+        label: {type: string}
+        scope: {type: string, const: client_only}
+        created_at: {type: integer, format: int64}
+        revoked_at: {type: [integer, 'null'], format: int64}
+    Status:
+      type: object
+      required: [status]
+      properties: {status: {type: string, enum: [ok, ready]}}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              oneOf:
+                - type: string
+                - type: integer
+              examples: [invalid_input, invalid_json, json_required, mixed_auth_transport, invalid_auth_mode, origin_rejected, csrf_rejected, invalid_credentials, invalid_session, forbidden, registration_disabled, conflict, last_root, idempotency_conflict, money_overflow, rate_limited, not_found, no_available_credential, model_unpriced, insufficient_balance, upstream_auth_error, upstream_timeout, upstream_unavailable, internal_error, database_not_ready, draining]
+            message: {type: string, description: Unique, actionable diagnostic message explaining the exact failed check and safe context}
+            status: {type: string, description: Optional upstream canonical status string (e.g. RESOURCE_EXHAUSTED, INVALID_ARGUMENT)}
+            source: {type: string, description: Originating component and stage (e.g. httpapi.protected.authenticate, upstream.gateway.pool)}
+            detail: {type: string, description: Optional supplemental sanitized diagnostic detail}
+            route: {type: string, description: HTTP method + path or canonical gateway route where the error originated}
+            field: {type: string, description: Optional offending request field or header name}
+            attempt_id: {type: string, description: Optional gateway attempt correlation ID}
+            upstream_status: {type: integer, description: Optional upstream HTTP status code forwarded or sanitized by the gateway}
+    Register:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: {type: string, description: "Trimmed/lowercased ASCII matching ^[a-z0-9][a-z0-9_.-]{2,31}$"}
+        password: {type: string, format: password, writeOnly: true, description: "12–72 UTF-8 bytes, no NUL"}
+    Login:
+      type: object
+      additionalProperties: false
+      required: [username, password, mode]
+      properties:
+        username: {type: string}
+        password: {type: string, format: password, writeOnly: true}
+        mode: {type: string, enum: [cookie]}
+    Refresh:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [cookie]}
+        refresh_token: {type: string, writeOnly: true, description: Must be absent or empty}
+    User:
+      type: object
+      required: [id, username, role, disabled, created_at]
+      properties:
+        id: {type: string}
+        username: {type: string}
+        role: {type: string, enum: [root, user]}
+        disabled: {type: boolean}
+        created_at: {type: integer, format: int64, description: UTC Unix seconds}
+    LoginResponse:
+      type: object
+      required: [user, access_expires_at, refresh_expires_at]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        access_expires_at: {type: integer, format: int64}
+        refresh_expires_at: {type: integer, format: int64}
+        csrf_token: {type: string, description: Cookie mode only; also ss_csrf cookie}
+    Revoked:
+      type: object
+      required: [revoked]
+      properties: {revoked: {type: boolean, const: true}}
+    Nanos: {type: string, pattern: '^-?[0-9]+$', description: Signed int64 nano-currency units}
+    Wallet:
+      type: object
+      required: [user_id, currency, posted_nanos, open_holds_nanos, available_nanos, version]
+      properties:
+        user_id: {type: string}
+        currency: {type: string, enum: [CNY, USD]}
+        posted_nanos: {$ref: '#/components/schemas/Nanos'}
+        open_holds_nanos: {$ref: '#/components/schemas/Nanos'}
+        available_nanos: {$ref: '#/components/schemas/Nanos'}
+        version: {type: string, pattern: '^[0-9]+$'}
+    Entry:
+      type: object
+      required: [id, user_id, actor_id, delta_nanos, before_nanos, after_nanos, currency, reason, idempotency_key, version, created_at]
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        actor_id: {type: string}
+        delta_nanos: {$ref: '#/components/schemas/Nanos'}
+        before_nanos: {$ref: '#/components/schemas/Nanos'}
+        after_nanos: {$ref: '#/components/schemas/Nanos'}
+        currency: {type: string, enum: [CNY, USD]}
+        reason: {type: string}
+        idempotency_key: {type: string}
+        version: {type: string, pattern: '^[0-9]+$'}
+        created_at: {type: integer, format: int64}
+    Ledger:
+      type: object
+      required: [entries, next_before_version]
+      properties:
+        entries: {type: array, items: {$ref: '#/components/schemas/Entry'}}
+        next_before_version: {type: string}
+    Adjustment:
+      type: object
+      additionalProperties: false
+      required: [delta, currency, reason, idempotency_key]
+      properties:
+        delta: {type: string, pattern: '^-?(0|[1-9][0-9]*)(\.[0-9]{1,9})?$', description: Signed nonzero base-currency amount; resulting nanos fit int64}
+        currency: {type: string, enum: [CNY, USD]}
+        reason: {type: string, description: "Trimmed, nonempty, at most 500 UTF-8 bytes"}
+        idempotency_key: {type: string, pattern: '^[A-Za-z0-9_.:-]{8,128}$'}
+    AdjustmentResponse:
+      type: object
+      required: [entry, replayed]
+      properties:
+        entry: {$ref: '#/components/schemas/Entry'}
+        replayed: {type: boolean}
+    SetUser:
+      type: object
+      additionalProperties: false
+      required: [role, disabled]
+      properties:
+        role: {type: string, enum: [root, user]}
+        disabled: {type: boolean}
+    Credential:
+      type: object
+      properties:
+        id: {type: string, readOnly: true}
+        provider: {type: string, const: agy}
+        billing_group_id: {type: string, default: default}
+        status: {type: string, enum: [active, disabled, reauth, revoked]}
+        version: {type: integer, minimum: 1}
+        alias_email: {type: string, maxLength: 254}
+        alias_name: {type: string, maxLength: 128}
+        subject: {type: string, readOnly: true}
+        egress_mode: {type: string, enum: [direct, http, https, socks5]}
+        models: {type: array, maxItems: 100, description: 'Case-sensitive native IDs or trailing-star prefixes. Discovery above 100 distinct valid IDs fails with model_limit_exceeded.', items: {type: string, maxLength: 256, pattern: '^[A-Za-z0-9._@:/-]+\*?$'}}
+        max_concurrency: {type: integer, minimum: 1, maximum: 1000}
+        priority: {type: integer}
+        backoff_until: {type: integer}
+        quota_state: {type: string, enum: [unknown, available, exhausted], default: unknown}
+    CredentialWrite:
+      allOf:
+        - {$ref: '#/components/schemas/Credential'}
+        - type: object
+          required: [provider, status, alias_email, alias_name, egress_mode, max_concurrency, secret]
+          properties:
+            secret:
+              type: object
+              writeOnly: true
+              additionalProperties: false
+              required: [access_token]
+              properties:
+                access_token: {type: string, writeOnly: true}
+                refresh_token: {type: string, writeOnly: true}
+                native_profile: {type: object, writeOnly: true}
+                proxy_url: {type: string, writeOnly: true, description: Required for explicit proxy mode; credentials encrypted with account secret. Forbidden for direct.}
+    Attempt:
+      type: object
+      properties:
+        id: {type: string}
+        user_id: {type: string}
+        api_key_id: {type: [string, 'null']}
+        credential_id: {type: string}
+        credential_version: {type: integer, format: int64}
+        model: {type: [string, 'null']}
+        route: {type: string}
+        state: {type: string, enum: [prepared, dispatching, streaming, completed, failed, cancelled, interrupted]}
+        error_code: {type: string}
+        metering_state: {type: string}
+        source: {type: string}
+        completeness: {type: string}
+        basis: {type: string}
+        bytes_received: {type: integer}
