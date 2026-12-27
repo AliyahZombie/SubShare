@@ -1,5 +1,5 @@
 # SubShare
-
+[![LinuxDO Community](https://img.shields.io/badge/LinuxDO-Community-FFB003?style=flat-square&labelColor=1C1C1C)](https://linux.do)
 [English](README.md) | 简体中文
 
 SubShare 是一套共享订阅网关系统，由 **Go 服务端（内嵌 React 管理控制台）** 与两个可独立安装的客户端（**CLI/TUI** 与 **Desktop 桌面端**）组成。CLI 和 Desktop 共用 `internal/core` Go 核心库，均在各自进程内直接调用，桌面端内置前端资源，无需额外安装 CLI、后台守护进程或开放本地 HTTP 控制端口。
