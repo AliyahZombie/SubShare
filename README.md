@@ -1,5 +1,7 @@
 # SubShare
 
+[![LinuxDO Community](https://img.shields.io/badge/LinuxDO-Community-FFB003?style=flat-square&labelColor=1C1C1C)](https://linux.do)
+
 English | [简体中文](README.zh-CN.md)
 
 SubShare has a Go server with a React administration console and two independently installable clients. The CLI and Desktop share the Go library in `internal/core`. Each executable calls the library in process. The desktop application embeds its own web UI and runs without the CLI, a daemon or a local HTTP control port.
