@@ -1,5 +1,6 @@
 # SubShare
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![LinuxDO Community](https://img.shields.io/badge/LinuxDO-Community-FFB003?style=flat-square&labelColor=1C1C1C)](https://linux.do)
 
 English | [简体中文](README.zh-CN.md)
@@ -49,7 +50,7 @@ The [local application registry](docs/CLIENTS.md#扩展本地应用) currently i
 
 ## Server and administration console
 
-The Go server supports PostgreSQL and SQLite, API keys, an append-only wallet ledger, price snapshots and recoverable billing. The embedded administration console at `/ui/` is built with React 19, TypeScript, Tailwind CSS 4 and shadcn/ui. The server build targets Linux. Server deployment, client packaging and the web console have independent entry points. Go versions and checksums are pinned in `go.mod` and `go.sum`. The project license awaits owner selection.
+The Go server supports PostgreSQL and SQLite, API keys, an append-only wallet ledger, price snapshots and recoverable billing. The embedded administration console at `/ui/` is built with React 19, TypeScript, Tailwind CSS 4 and shadcn/ui. The server build targets Linux. Server deployment, client packaging and the web console have independent entry points. Go versions and checksums are pinned in `go.mod` and `go.sum`. This project is licensed under the [MIT License](LICENSE).
 
 ```sh
 go mod verify
@@ -132,3 +133,7 @@ Build the Linux/amd64 server binary, then build and start the app after the Post
 - **Credentials**: Client API keys are stored exclusively in the OS keyring (macOS Keychain, Windows Credential Manager, Linux Secret Service) with no plaintext file fallback; headless environments can use `--server` with `--key-stdin`. Server-side API keys are stored only as SHA-256 hashes, and upstream OAuth credentials are encrypted at rest with a dedicated installation key file.
 - **State isolation**: Client state directories use mode `0700` (or user/SYSTEM ACLs on Windows). Native gateway sessions coordinate reference-counted per-session locks and journal temporary credential swaps under `~/.subshare/native-runtime-<app>`, restoring the original file byte-for-byte once the final active session exits.
 - **Diagnostics & logs**: Diagnostic exports use a strict allowlist (version, platform, client, storage, app ID and installation status) and never overwrite existing files (`O_EXCL`). Logs, error envelopes and exports never include API keys, passwords, DSNs, upstream tokens, user prompts or local file paths.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

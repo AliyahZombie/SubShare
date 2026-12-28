@@ -5,7 +5,7 @@ raw = subprocess.check_output(['go', 'mod', 'download', '-json', 'all'], text=Tr
 dec = json.JSONDecoder(); modules = []
 while raw.strip():
     m, n = dec.raw_decode(raw.lstrip()); modules.append(m); raw = raw.lstrip()[n:]
-rows = ['# Dependency licenses', '', 'Versions and checksums: `go.mod` / `go.sum`. Independent clean-room implementation. Project license remains for the owner to select. Go is BSD-3-Clause; external PostgreSQL test tools use the PostgreSQL License and are not redistributed.', '', '| Module | Version | License |', '| --- | --- | --- |']
+rows = ['# Dependency licenses', '', 'Versions and checksums: `go.mod` / `go.sum`. Independent clean-room implementation. SubShare itself is licensed under the MIT License (see [LICENSE](../LICENSE)). Go is BSD-3-Clause; external PostgreSQL test tools use the PostgreSQL License and are not redistributed.', '', '| Module | Version | License |', '| --- | --- | --- |']
 notices = ['# Third-party notices', '']
 for m in modules:
     base = pathlib.Path(m['Dir'])

@@ -1,6 +1,6 @@
 # Dependency licenses
 
-Versions and checksums: `go.mod` / `go.sum`. Independent clean-room implementation. Project license remains for the owner to select. Go is BSD-3-Clause; external PostgreSQL test tools use the PostgreSQL License and are not redistributed.
+Versions and checksums: `go.mod` / `go.sum`. Independent clean-room implementation. SubShare itself is licensed under the MIT License (see [LICENSE](../LICENSE)). Go is BSD-3-Clause; external PostgreSQL test tools use the PostgreSQL License and are not redistributed.
 
 | Module | Version | License |
 | --- | --- | --- |
